@@ -12,7 +12,7 @@ public class DetalleVenta {
 
     @ManyToOne
     @JoinColumn(name = "id_venta")
-    @JsonBackReference // Indica que esta es la parte "hija" y no debe repetirse en el JSON
+    @JsonBackReference
     private Venta venta;
 
     @ManyToOne
@@ -20,9 +20,7 @@ public class DetalleVenta {
     private Producto producto;
 
     private Integer cantidad;
-    // DetalleVenta.java
-    private Double precioVenta = 0.0; // Inicializar siempre
-
+    private Double precioVenta = 0.0;
     public DetalleVenta() {}
     public DetalleVenta(Venta venta, Producto producto, Integer cantidad, Double precioVenta) {
         this.venta = venta;

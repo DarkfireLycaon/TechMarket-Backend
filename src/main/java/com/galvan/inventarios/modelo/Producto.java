@@ -5,27 +5,27 @@ import jakarta.persistence.*;
 import java.util.List;
 
 @Entity
-@Table(name = "producto")  // ← Agrega esto para evitar problemas con nombres
+@Table(name = "producto")
 public class Producto {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Integer idProducto;
 
-    private String nombre;  // ← Agrega este campo (lo necesitas para mostrar en la tienda)
+    private String nombre;
     private String descripcion;
     private Double precioCompra;
     private Double precioVenta;
     private Integer stock;
     private String imagenUrl;
-    private String categoria; // ELECTRONICA, HOGAR, TELEFONIA, INFORMATICA, GAMING
+    private String categoria;
     private String marca;
     private Boolean disponible = true;
-    private Boolean esOferta = false; // Indica si está en oferta
+    private Boolean esOferta = false;
     private Double precioOferta;
-    // Nuevos campos para el marketplace
-    private Double calificacion;  // Promedio de calificaciones (0-5)
-    private Integer totalVendidos; // Contador de ventas
-    private Boolean destacado = false; // Producto destacado en home
+    private Double calificacion;
+    private Integer totalVendidos;
+    private Boolean destacado = false;
 
     @OneToMany(mappedBy = "producto")
     @JsonIgnore
@@ -44,13 +44,11 @@ public class Producto {
     @JsonIgnore
     private List<Proveedor> proveedores;
 
-    // Constructor vacío
     public Producto() {
         this.totalVendidos = 0;
         this.calificacion = 0.0;
     }
 
-    // Constructor personalizado
     public Producto(String nombre, String descripcion, Double precioVenta, Integer stock) {
         this.nombre = nombre;
         this.descripcion = descripcion;
@@ -61,7 +59,6 @@ public class Producto {
         this.disponible = true;
     }
 
-    // Getters y Setters completos
     public Integer getIdProducto() {
         return idProducto;
     }
@@ -166,6 +163,14 @@ public class Producto {
         this.destacado = destacado;
     }
 
+    public List<CarritoItem> getCarritoItems() {
+        return carritoItems;
+    }
+
+    public void setCarritoItems(List<CarritoItem> carritoItems) {
+        this.carritoItems = carritoItems;
+    }
+
     public List<Proveedor> getProveedores() {
         return proveedores;
     }
@@ -185,6 +190,7 @@ public class Producto {
     public Boolean getEsOferta() {
         return esOferta;
     }
+
     public void setEsOferta(Boolean esOferta) {
         this.esOferta = esOferta;
     }
@@ -192,11 +198,11 @@ public class Producto {
     public Double getPrecioOferta() {
         return precioOferta;
     }
+
     public void setPrecioOferta(Double precioOferta) {
         this.precioOferta = precioOferta;
     }
 
-    // Método para reducir stock cuando se compra
     public void reducirStock(int cantidad) {
         if (this.stock >= cantidad) {
             this.stock -= cantidad;
@@ -207,7 +213,6 @@ public class Producto {
         }
     }
 
-    // Método para aumentar stock
     public void aumentarStock(int cantidad) {
         this.stock += cantidad;
         if (this.stock > 0 && !this.disponible) {

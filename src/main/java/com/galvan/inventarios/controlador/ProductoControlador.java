@@ -33,15 +33,7 @@ public class ProductoControlador {
     private ProductoRepositorio productoRepositorio;
     @GetMapping("/productos")
     public List<Producto> obtenerProdutos(Authentication authentication) {
-        // 1. Sacamos el email del token
-        String email = authentication.getName();
-        Usuario usuario = usuarioRepositorio.findByEmail(email).orElseThrow();
-
-        // 2. Filtramos: Necesitas crear este método en tu Service/Repository
-        List<Producto> productos = this.productoRepositorio.listarProductosPorUsuario(usuario.getId());
-
-        LOG.info("Productos obtenidos para el usuario: " + email);
-        return productos;
+        return this.productoRepositorio.findAll();
     }
 
     @PostMapping("/productos")

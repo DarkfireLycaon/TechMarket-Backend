@@ -28,7 +28,7 @@ public class PedidoServicio {
     private ProductoRepositorio productoRepository;
 
     @Autowired
-    private UsuarioRepository usuarioRepository;
+    private UsuarioRepositorio usuarioRepository;
 
     // ==========================================================================
     // LÓGICA DE NEGOCIO (ENTIDADES PURAS)

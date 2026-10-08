@@ -33,8 +33,16 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
-                        // 1. Rutas de autenticación (SIEMPRE PRIMERO)
-                        .requestMatchers("/auth/**").permitAll()
+                        // 1. Rutas de autenticación públicas (SIEMPRE PRIMERO)
+                        .requestMatchers(
+                                "/auth/login",
+                                "/auth/registrar",
+                                "/auth/olvide-password",
+                                "/auth/reset-password",
+                                "/auth/confirmar"
+                        ).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/auth/perfil").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/auth/perfil").authenticated()
 
                         // 2. Rutas públicas explícitas
                         .requestMatchers("/api/public/**").permitAll()
@@ -55,6 +63,7 @@ public class SecurityConfig {
 
                         // 5. Rutas autenticadas (Cualquier usuario logueado)
                         .requestMatchers("/api/carrito/**", "/api/pedidos/**").authenticated()
+                        .requestMatchers("/api/wishlist", "/api/wishlist/**").authenticated()
 
                         .anyRequest().authenticated()
                 )
