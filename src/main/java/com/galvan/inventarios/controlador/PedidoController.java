@@ -1,21 +1,24 @@
 package com.galvan.inventarios.controlador;
 
 import com.galvan.inventarios.dto.PedidoDTO;
+import com.galvan.inventarios.dto.PedidoInvitadoDTO;
 import com.galvan.inventarios.dto.PedidoResumenDTO;
 import com.galvan.inventarios.modelo.Pedido;
 import com.galvan.inventarios.modelo.Usuario;
 import com.galvan.inventarios.repositorio.UsuarioRepositorio;
 import com.galvan.inventarios.servicio.PedidoServicio;
 import com.galvan.inventarios.servicio.ProductoService;
+import com.galvan.inventarios.servicio.StripeServicio;
+import com.stripe.exception.SignatureVerificationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
-import com.galvan.inventarios.servicio.PaypalServicio;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 
  @RestController
@@ -52,6 +55,28 @@ public class PedidoController {
             System.err.println("Error al crear pedido: " + e.getMessage());
             e.printStackTrace();
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/crear-invitado")
+    public ResponseEntity<?> crearPedidoInvitado(@RequestBody PedidoInvitadoDTO request) {
+        try {
+            PedidoServicio.PedidoInvitadoCheckout checkout = pedidoService.crearPedidoInvitado(request);
+            Pedido pedido = checkout.pedido();
+            return ResponseEntity.ok(Map.of(
+                    "mensaje", "Pedido invitado creado; continúa en Stripe para completar el pago",
+                    "pedidoId", pedido.getId(),
+                    "numeroSeguimiento", pedido.getNumeroSeguimiento(),
+                    "total", pedido.getTotal(),
+                    "fecha", pedido.getFechaPedido(),
+                    "stripeSessionId", checkout.stripeSessionId(),
+                    "redirectUrl", checkout.redirectUrl()
+            ));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError()
+                    .body(Map.of("error", "No se pudo crear el pedido invitado: " + e.getMessage()));
         }
     }
 
@@ -126,67 +151,62 @@ public class PedidoController {
         return usuarioRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("Usuario no encontrado"));
     }
-     @Autowired
-     private PaypalServicio paypalServicio;
+    @Autowired
+    private StripeServicio stripeServicio;
 
-     // Endpoint 1: Iniciar Pago en PayPal
-     @PostMapping("/{pedidoId}/pagar-paypal")
-     public ResponseEntity<?> iniciarPagoPaypal(@PathVariable Long pedidoId) {
-         try {
-             Pedido pedido = pedidoService.obtenerPedido(pedidoId);
+    @PostMapping("/{pedidoId}/pagar-stripe")
+    public ResponseEntity<?> iniciarPagoStripe(@PathVariable Long pedidoId) {
+        try {
+            Pedido pedido = pedidoService.obtenerPedido(pedidoId);
 
-             // Verificación de seguridad
-             Usuario usuarioActual = obtenerUsuarioActual();
-             if (!pedido.getUsuario().getId().equals(usuarioActual.getId())) {
-                 return ResponseEntity.status(403).body(Map.of("error", "No autorizado"));
-             }
+            Usuario usuarioActual = obtenerUsuarioActual();
+            if (!pedido.getUsuario().getId().equals(usuarioActual.getId())) {
+                return ResponseEntity.status(403).body(Map.of("error", "No autorizado"));
+            }
+            if (!"PENDIENTE".equals(pedido.getEstado())) {
+                return ResponseEntity.badRequest().body(Map.of("error", "El pedido no está pendiente de pago"));
+            }
 
-             // Crear orden en PayPal
-             com.paypal.orders.Order paypalOrder = paypalServicio.crearOrdenPaypal(pedido.getTotal(), pedido.getId());
+            com.stripe.model.checkout.Session session =
+                    stripeServicio.crearSesionCheckout(pedido.getTotal(), pedido.getId());
 
-             // Buscar la URL a la que Angular debe redirigir al usuario para que pague
-             String approveUrl = paypalOrder.links().stream()
-                     .filter(link -> link.rel().equals("approve"))
-                     .findFirst()
-                     .orElseThrow(() -> new RuntimeException("No se encontró la URL de aprobación"))
-                     .href();
+            return ResponseEntity.ok(Map.of(
+                    "stripeSessionId", session.getId(),
+                    "redirectUrl", session.getUrl()
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError()
+                    .body(Map.of("error", "Error al iniciar el pago con Stripe: " + e.getMessage()));
+        }
+    }
 
-             return ResponseEntity.ok(Map.of(
-                     "paypalOrderId", paypalOrder.id(),
-                     "redirectUrl", approveUrl
-             ));
-         } catch (Exception e) {
-             return ResponseEntity.badRequest().body(Map.of("error", "Error con PayPal: " + e.getMessage()));
-         }
-     }
-
-     // Endpoint 2: Confirmar y capturar el dinero tras el pago del cliente
-     @PostMapping("/capturar-paypal")
-     public ResponseEntity<?> capturarPagoPaypal(@RequestBody Map<String, String> body) {
-         try {
-             String token = body.get("token"); // ID de la orden de PayPal recibido de Angular
-             Long pedidoId = Long.parseLong(body.get("pedidoId"));
-
-             // Capturar el dinero desde el servidor de PayPal
-             com.paypal.orders.Order order = paypalServicio.capturarPago(token);
-
-             if ("COMPLETED".equals(order.status())) {
-                 // Actualizar tu base de datos mediante tu servicio existente
-                 pedidoService.actualizarEstado(pedidoId, "PAGADO");
-
-                 // Opcional: registrar el método de pago explícito si no venía en el DTO
-                 Pedido pedido = pedidoService.obtenerPedido(pedidoId);
-                 pedido.setMetodoPago("PAYPAL");
-                 // Nota: Asegúrate de guardar los cambios del pedido si tu método actualizarEstado no lo hace ya por dentro
-
-                 return ResponseEntity.ok(Map.of("mensaje", "Pago procesado y pedido completado con éxito"));
-             } else {
-                 return ResponseEntity.badRequest().body(Map.of("error", "El estado del pago en PayPal no es COMPLETED"));
-             }
-         } catch (Exception e) {
-             return ResponseEntity.badRequest().body(Map.of("error", "Fallo al capturar pago: " + e.getMessage()));
-         }
-     }
+    @PostMapping("/stripe/webhook")
+    public ResponseEntity<?> recibirWebhookStripe(
+            @RequestBody String payload,
+            @RequestHeader("Stripe-Signature") String signature) {
+        try {
+            Optional<StripeServicio.PagoConfirmado> pago =
+                    stripeServicio.verificarWebhook(payload, signature);
+            if (pago.isPresent()) {
+                StripeServicio.PagoConfirmado confirmado = pago.get();
+                Pedido pedido = pedidoService.obtenerPedido(confirmado.pedidoId());
+                long importeEsperado = StripeServicio.convertirACentimos(pedido.getTotal());
+                if (!"eur".equalsIgnoreCase(confirmado.moneda())
+                        || confirmado.importeCentimos() == null
+                        || confirmado.importeCentimos() != importeEsperado) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "El importe o la moneda del pago no coincide con el pedido"));
+                }
+                pedidoService.confirmarPagoStripe(confirmado.pedidoId());
+            }
+            return ResponseEntity.ok(Map.of("mensaje", "Evento de Stripe procesado"));
+        } catch (SignatureVerificationException | IllegalArgumentException e) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "Webhook de Stripe no válido: " + e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError()
+                    .body(Map.of("error", "No se pudo procesar el webhook de Stripe: " + e.getMessage()));
+        }
+    }
      public Map<String, Object> obtenerResumenVentas() {
          Map<String, Object> resumen = new HashMap<>();
 
@@ -205,4 +225,3 @@ public class PedidoController {
      }
 
 }
-

@@ -32,6 +32,8 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/pedidos/stripe/webhook").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/pedidos/crear-invitado").permitAll()
 
                         // 1. Rutas de autenticación públicas (SIEMPRE PRIMERO)
                         .requestMatchers(

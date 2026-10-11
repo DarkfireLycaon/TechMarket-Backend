@@ -25,6 +25,9 @@ public class Pedido {
     private String direccionEnvio;
     private String metodoPago;
     private String numeroSeguimiento;
+    private String emailContacto;
+    private String nombreContacto;
+    private String telefonoContacto;
 
 
     @OneToMany(mappedBy = "pedido", cascade = CascadeType.ALL)
@@ -95,6 +98,11 @@ public class Pedido {
         this.items = items;
     }
     public String getNumeroSeguimiento() { return numeroSeguimiento; }
-    public void setNumeroSeguimiento(String numeroSeguimiento) { this.numeroSeguimiento = numeroSeguimiento; }}
-
-
+    public void setNumeroSeguimiento(String numeroSeguimiento) { this.numeroSeguimiento = numeroSeguimiento; }
+    public String getEmailContacto() { return emailContacto; }
+    public void setEmailContacto(String emailContacto) { this.emailContacto = emailContacto; }
+    public String getNombreContacto() { return nombreContacto; }
+    public void setNombreContacto(String nombreContacto) { this.nombreContacto = nombreContacto; }
+    public String getTelefonoContacto() { return telefonoContacto; }
+    public void setTelefonoContacto(String telefonoContacto) { this.telefonoContacto = telefonoContacto; }
+}

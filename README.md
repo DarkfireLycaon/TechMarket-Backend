@@ -9,7 +9,7 @@ API REST para la plataforma de inventario y comercio electrónico TechMarket. Es
 - MySQL 8 para desarrollo local y PostgreSQL para el servicio Aiven descrito abajo
 - JWT para autenticación sin sesión de servidor
 - Maven Wrapper para compilar, probar y ejecutar
-- Integraciones opcionales presentes en el proyecto: correo, PayPal y Google Gemini
+- Integraciones opcionales presentes en el proyecto: correo, Stripe y Google Gemini
 
 ## Requisitos
 
@@ -70,7 +70,9 @@ El archivo `.env.example` es una plantilla para copiar como `.env` cuando se use
 | Variable | Uso |
 | --- | --- |
 | `MAIL_USER` / `MAIL_PASSWORD` | Credenciales SMTP referenciadas por la configuración |
-| `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` | Credenciales de PayPal |
+| `STRIPE_API_KEY` | Clave secreta de Stripe |
+| `STRIPE_WEBHOOK_SECRET` | Secreto de firma del webhook de Stripe |
+| `APP_FRONTEND_URL` | URL base del frontend para el retorno del Checkout |
 | `SENDGRID_API_KEY` | Clave opcional de SendGrid |
 | `GOOGLE_AI_API_KEY` | Clave opcional de Google Gemini |
 | `PORT` | Puerto HTTP de la aplicación |
@@ -155,16 +157,31 @@ Todas las rutas usan JSON, salvo los parámetros de consulta y las redirecciones
 | Método | Ruta | Acceso | Descripción |
 | --- | --- | --- | --- |
 | `POST` | `/api/pedidos/crear` | Autenticado | Crear un pedido |
+| `POST` | `/api/pedidos/crear-invitado` | Público | Crear pedido y sesión de Stripe Checkout para una compra como invitado |
 | `GET` | `/api/pedidos/mis-pedidos` | Autenticado | Consultar los pedidos propios |
 | `GET` | `/api/pedidos/{pedidoId}` | Autenticado | Consultar el detalle de un pedido |
 | `PUT` | `/api/pedidos/cancelar/{pedidoId}` | Autenticado | Cancelar un pedido |
-| `POST` | `/api/pedidos/{pedidoId}/pagar-paypal` | Autenticado | Crear una orden de PayPal |
-| `POST` | `/api/pedidos/capturar-paypal` | Autenticado | Capturar un pago de PayPal |
+| `POST` | `/api/pedidos/{pedidoId}/pagar-stripe` | Autenticado | Crear una sesión de Stripe Checkout; redirigir el frontend a `redirectUrl` |
+| `POST` | `/api/pedidos/stripe/webhook` | Público, firma Stripe requerida | Confirmar el pago y actualizar el pedido |
 | `GET` | `/api/pedidos/admin/todos` | Autenticado | Listar pedidos |
 | `PUT` | `/api/pedidos/admin/estado/{pedidoId}` | Autenticado | Cambiar el estado de un pedido |
 | `GET` | `/api/pedidos/admin/estado/{estado}` | Autenticado | Filtrar pedidos por estado |
 
-La configuración de seguridad protege `/api/pedidos/**` con autenticación. Las rutas con `/admin/` se presentan como operaciones administrativas en el controlador, pero `SecurityConfig` no les asigna una regla `ADMIN` específica actualmente.
+La configuración de seguridad protege `/api/pedidos/**` con autenticación, excepto el webhook de Stripe, cuya firma se valida con `STRIPE_WEBHOOK_SECRET`. En Stripe configura el endpoint `/api/pedidos/stripe/webhook` para los eventos `checkout.session.completed` y `checkout.session.async_payment_succeeded`. Las rutas con `/admin/` se presentan como operaciones administrativas en el controlador, pero `SecurityConfig` no les asigna una regla `ADMIN` específica actualmente.
+
+El endpoint público de compra como invitado recibe `nombre`, `email`, `telefono`, `direccionEnvio` y `items` (cada artículo con `productoId` y `cantidad`). El servidor obtiene los precios y valida la disponibilidad/stock; no acepta precios ni totales del cliente. Devuelve `redirectUrl` para continuar el pago en Stripe:
+
+```json
+{
+  "nombre": "Ana Pérez",
+  "email": "ana@example.com",
+  "telefono": "+34123456789",
+  "direccionEnvio": "Calle Mayor 10, Madrid",
+  "items": [
+    { "productoId": 1, "cantidad": 2 }
+  ]
+}
+```
 
 ### Historial, recomendaciones y dashboard
 

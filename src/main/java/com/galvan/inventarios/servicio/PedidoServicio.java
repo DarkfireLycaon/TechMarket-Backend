@@ -1,22 +1,29 @@
 package com.galvan.inventarios.servicio;
 
 import com.galvan.inventarios.dto.PedidoDTO;
+import com.galvan.inventarios.dto.PedidoInvitadoDTO;
 import com.galvan.inventarios.modelo.*;
 import com.galvan.inventarios.repositorio.*;
+import com.stripe.exception.StripeException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 public class PedidoServicio {
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
     @Autowired
     private PedidoRepositorio pedidoRepository;
@@ -29,6 +36,9 @@ public class PedidoServicio {
 
     @Autowired
     private UsuarioRepositorio usuarioRepository;
+
+    @Autowired
+    private StripeServicio stripeServicio;
 
     // ==========================================================================
     // LÓGICA DE NEGOCIO (ENTIDADES PURAS)
@@ -90,6 +100,99 @@ public class PedidoServicio {
         return nuevoPedido;
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public PedidoInvitadoCheckout crearPedidoInvitado(PedidoInvitadoDTO request) throws StripeException {
+        validarPedidoInvitado(request);
+
+        Map<Integer, Integer> cantidadesPorProducto = new LinkedHashMap<>();
+        for (PedidoInvitadoDTO.Articulo articulo : request.getItems()) {
+            try {
+                cantidadesPorProducto.merge(articulo.getProductoId(), articulo.getCantidad(), Math::addExact);
+            } catch (ArithmeticException e) {
+                throw new IllegalArgumentException("La cantidad solicitada es demasiado grande", e);
+            }
+        }
+
+        Pedido pedido = new Pedido();
+        pedido.setFechaPedido(LocalDateTime.now());
+        pedido.setEstado("PENDIENTE");
+        pedido.setMetodoPago("STRIPE");
+        pedido.setDireccionEnvio(request.getDireccionEnvio().trim());
+        pedido.setNombreContacto(request.getNombre().trim());
+        pedido.setEmailContacto(request.getEmail().trim().toLowerCase());
+        pedido.setTelefonoContacto(request.getTelefono().trim());
+        pedido.setNumeroSeguimiento(generarNumeroSeguimiento());
+
+        BigDecimal total = BigDecimal.ZERO;
+        for (Map.Entry<Integer, Integer> linea : cantidadesPorProducto.entrySet()) {
+            Producto producto = productoRepository.findById(linea.getKey())
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "Producto no encontrado: " + linea.getKey()));
+            int cantidad = linea.getValue();
+            if (!Boolean.TRUE.equals(producto.getDisponible()) || producto.getStock() == null
+                    || producto.getStock() < cantidad) {
+                throw new IllegalArgumentException(
+                        "Stock insuficiente o producto no disponible: " + producto.getNombre());
+            }
+
+            Double precio = Boolean.TRUE.equals(producto.getEsOferta())
+                    && producto.getPrecioOferta() != null
+                    && producto.getPrecioOferta() > 0
+                    ? producto.getPrecioOferta()
+                    : producto.getPrecioVenta();
+            if (precio == null || !Double.isFinite(precio) || precio <= 0) {
+                throw new IllegalArgumentException("Precio no válido para el producto: " + producto.getNombre());
+            }
+
+            BigDecimal precioUnitario = BigDecimal.valueOf(precio).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal subtotal = precioUnitario.multiply(BigDecimal.valueOf(cantidad));
+            total = total.add(subtotal);
+
+            producto.reducirStock(cantidad);
+            productoRepository.save(producto);
+
+            PedidoItem item = new PedidoItem();
+            item.setPedido(pedido);
+            item.setProducto(producto);
+            item.setCantidad(cantidad);
+            item.setPrecioUnitario(precioUnitario.doubleValue());
+            item.setSubtotal(subtotal.doubleValue());
+            pedido.getItems().add(item);
+        }
+        pedido.setTotal(total.doubleValue());
+
+        Pedido pedidoGuardado = pedidoRepository.save(pedido);
+        com.stripe.model.checkout.Session session =
+                stripeServicio.crearSesionCheckout(pedidoGuardado.getTotal(),
+                        pedidoGuardado.getId(), pedidoGuardado.getEmailContacto());
+        return new PedidoInvitadoCheckout(pedidoGuardado, session.getId(), session.getUrl());
+    }
+
+    private void validarPedidoInvitado(PedidoInvitadoDTO request) {
+        if (request == null
+                || request.getNombre() == null || request.getNombre().isBlank() || request.getNombre().length() > 120
+                || request.getEmail() == null || request.getEmail().length() > 254
+                || !EMAIL_PATTERN.matcher(request.getEmail().trim()).matches()
+                || request.getTelefono() == null || request.getTelefono().isBlank()
+                || request.getTelefono().length() > 40
+                || request.getDireccionEnvio() == null || request.getDireccionEnvio().isBlank()
+                || request.getDireccionEnvio().length() > 500) {
+            throw new IllegalArgumentException("Nombre, email, teléfono y dirección válidos son obligatorios");
+        }
+        if (request.getItems() == null || request.getItems().isEmpty() || request.getItems().size() > 50) {
+            throw new IllegalArgumentException("El pedido debe incluir entre 1 y 50 artículos");
+        }
+        for (PedidoInvitadoDTO.Articulo articulo : request.getItems()) {
+            if (articulo == null || articulo.getProductoId() == null || articulo.getProductoId() <= 0
+                    || articulo.getCantidad() == null || articulo.getCantidad() <= 0
+                    || articulo.getCantidad() > 1000) {
+                throw new IllegalArgumentException("Cada artículo debe tener productoId y cantidad válidos");
+            }
+        }
+    }
+
+    public record PedidoInvitadoCheckout(Pedido pedido, String stripeSessionId, String redirectUrl) {}
+
     public List<Pedido> obtenerPedidosUsuario(Usuario usuario) {
         return pedidoRepository.findByUsuarioIdOrderByFechaPedidoDesc(usuario.getId());
     }
@@ -122,6 +225,21 @@ public class PedidoServicio {
         return pedidoRepository.save(pedido);
     }
 
+    @Transactional
+    public Pedido confirmarPagoStripe(Long pedidoId) {
+        Pedido pedido = obtenerPedido(pedidoId);
+        if ("PAGADO".equals(pedido.getEstado()) && "STRIPE".equals(pedido.getMetodoPago())) {
+            return pedido;
+        }
+        if (!"PENDIENTE".equals(pedido.getEstado())) {
+            throw new IllegalStateException("El pedido no está pendiente de pago");
+        }
+
+        pedido.setEstado("PAGADO");
+        pedido.setMetodoPago("STRIPE");
+        return pedidoRepository.save(pedido);
+    }
+
     private String generarNumeroSeguimiento() {
         return "INV-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
     }
@@ -142,7 +260,8 @@ public class PedidoServicio {
                 p.getEstado(),
                 p.getFechaPedido(),
                 p.getTotal(), // ✅ Agregado el total cobrado
-                p.getUsuario() != null ? p.getUsuario().getEmail() : "Usuario General", // ✅ Agregado el email del cliente de forma segura
+                p.getUsuario() != null ? p.getUsuario().getEmail()
+                        : p.getEmailContacto() != null ? p.getEmailContacto() : "Usuario General",
                 p.getNumeroSeguimiento() // ✅ Agregado el número de tracking
         );
     }
