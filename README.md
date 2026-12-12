@@ -1,155 +1,205 @@
-# TechMarket Backend
+# TechMarket — Backend
 
-API REST para la plataforma de inventario y comercio electrónico TechMarket. Está desarrollada con Java y Spring Boot y entrega servicios de autenticación, catálogo, carrito, pedidos, historial de navegación y recomendaciones al frontend.
+API REST de **TechMarket**, una plataforma de comercio electrónico e inventario de productos tecnológicos. Da servicio al [frontend en Angular](https://github.com/DarkfireLycaon/TechMarket-FrontEnd) con catálogo público, cuentas de usuario, carrito, lista de deseos, pedidos con pago mediante Stripe, historial de visitas, recomendaciones personalizadas, panel de administración y un chatbot de consulta de productos.
 
-## Tecnologías
+## Características
 
-- Java 21 y Spring Boot 3.2.4
-- Spring Web, Spring Security y Spring Data JPA
-- MySQL 8 para desarrollo local y PostgreSQL para el servicio Aiven descrito abajo
-- JWT para autenticación sin sesión de servidor
-- Maven Wrapper para compilar, probar y ejecutar
-- Integraciones opcionales presentes en el proyecto: correo, Stripe y Google Gemini
+- **Autenticación con JWT** (Spring Security, sesiones *stateless*): registro con confirmación de cuenta por correo, inicio de sesión, recuperación y restablecimiento de contraseña, y consulta/actualización del perfil.
+- **Catálogo público**: listado de productos disponibles, filtro por categoría, detalle, búsqueda por nombre y productos en oferta.
+- **Gestión de productos** para administradores (crear, actualizar y eliminar), con stock, marca, categoría, precio de compra/venta, oferta, calificación y destacado.
+- **Carrito y lista de deseos** por usuario autenticado: agregar, actualizar cantidades, eliminar y vaciar.
+- **Pedidos**: creación por usuarios autenticados y compra como invitado; consulta de pedidos propios, cancelación y cambio de estado (pendiente, pagado, enviado, entregado, cancelado).
+- **Pagos con Stripe Checkout**: sesión de pago para un pedido o para la compra como invitado, y webhook con validación de firma que confirma el pago y actualiza el pedido. Los precios y el stock se validan en el servidor, no se aceptan totales del cliente.
+- **Historial de visitas y recomendaciones**: registro de productos visitados y recomendación puntuada según categorías y marcas compradas/visitadas, similitud de precio y penalización de productos ya comprados o visitados recientemente.
+- **Dashboard de administración** con resumen de ventas.
+- **Chatbot** de consultas sobre el catálogo con patrón *Strategy* (comparador, envíos, stock) e integración con Google Gemini a través de LangChain4j.
+- **Correo transaccional** con SendGrid (confirmación de cuenta y recuperación de contraseña) y configuración SMTP de Spring Mail.
+- **CORS** configurado para el frontend local (`http://localhost:4200`) y el frontend desplegado.
+
+## Stack tecnológico
+
+| Área | Tecnología |
+| --- | --- |
+| Lenguaje / framework | Java 21, Spring Boot 3.2.4 |
+| Web / seguridad | Spring Web, Spring Security, JWT (JJWT 0.11.5) |
+| Persistencia | Spring Data JPA / Hibernate, MySQL 8 (local) y PostgreSQL (despliegue) |
+| Pagos | Stripe Java SDK 26.12.0 |
+| Correo | SendGrid 4.10.3, Spring Mail |
+| IA | LangChain4j 0.35.0 con Google Gemini |
+| Utilidades | Lombok |
+| Build / contenedores | Maven Wrapper, Docker (Dockerfile multietapa) y Docker Compose |
+| Tests | Spring Boot Test |
+
+## Arquitectura y estructura
+
+Aplicación monolítica en capas (controlador → servicio → repositorio) bajo el paquete `com.galvan.inventarios`:
+
+```text
+src/main/java/com/galvan/inventarios/
+├── config/          # JWT (filtro y utilidades), CORS, correo e IA (Gemini)
+├── controlador/     # Endpoints REST (auth, productos, carrito, pedidos, …)
+├── dto/             # Objetos de transferencia de datos
+├── estrategia/      # Estrategias del chatbot (comparador, envío, stock, IA)
+├── exepcion/        # Excepciones propias
+├── modelo/          # Entidades JPA
+├── repositorio/     # Repositorios Spring Data JPA
+├── router/          # Selección de estrategia del chatbot
+├── servicio/        # Lógica de negocio e integraciones (Stripe, correo, …)
+├── InventariosApplication.java
+└── SecurityConfig.java
+src/main/resources/application.properties
+src/test/java/       # Tests
+Dockerfile           # Imagen de la API (build con Maven + JRE 21)
+docker-compose.yml   # Servicio MySQL 8 para desarrollo local
+.env.example         # Plantilla de variables (sin valores secretos)
+```
+
+Entidades principales: `Usuario`, `Producto`, `Carrito`/`CarritoItem`, `Pedido`/`PedidoItem`, `Wishlist`, `Historial` (visitas), `Cliente`, `Proveedor`, `Venta`/`DetalleVenta`.
 
 ## Requisitos
 
 - JDK 21
-- Docker Desktop, para iniciar MySQL con el `docker-compose.yml` incluido
-- Acceso a Maven Central la primera vez que se ejecuta Maven Wrapper
+- Docker (opcional, para levantar MySQL con el `docker-compose.yml` incluido); alternativamente, una instancia de MySQL 8 o PostgreSQL accesible
+- Acceso a internet la primera vez, para que Maven Wrapper descargue las dependencias
 
-## Inicio local
+## Instalación y ejecución local
 
-1. Copia `.env.example` a `.env` y define `MYSQL_ROOT_PASSWORD` con una contraseña local. Ese archivo lo lee Docker Compose y está excluido de Git. Luego inicia la base:
+1. Clonar el repositorio y entrar en la carpeta:
 
-   ```powershell
+   ```bash
+   git clone https://github.com/DarkfireLycaon/TechMarket-Backend.git
+   cd TechMarket-Backend
+   ```
+
+2. Crear el archivo `.env` a partir de la plantilla y definir una contraseña local de MySQL en `MYSQL_ROOT_PASSWORD`:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   > `.env` lo lee Docker Compose y está excluido de Git. Spring Boot **no** carga `.env` automáticamente: las variables de la aplicación deben definirse en el entorno de la terminal o del IDE.
+
+3. Levantar MySQL (puerto `3306`, base `inventarios_db`, volumen `mysql_data`):
+
+   ```bash
    docker compose up -d mysql
    ```
 
-   El servicio de Compose publica MySQL en el puerto `3306` y crea la base `inventarios_db`. Para conectar la API local a ese contenedor, define `SPRING_DATASOURCE_USERNAME=root` y `SPRING_DATASOURCE_PASSWORD` con la misma contraseña local de MySQL en el entorno de ejecución del IDE o de la terminal.
+4. Definir las credenciales de conexión de la API en el entorno (ejemplo en bash; `SPRING_DATASOURCE_PASSWORD` debe coincidir con la contraseña local de MySQL):
 
-2. Ejecuta la aplicación desde PowerShell:
-
-   ```powershell
-   .\mvnw.cmd spring-boot:run
+   ```bash
+   export SPRING_DATASOURCE_USERNAME=root
+   export SPRING_DATASOURCE_PASSWORD="<tu-contraseña-local>"
    ```
 
-   La API usa el puerto `8080` de forma predeterminada. Se puede cambiar con la propiedad `server.port` o la variable de entorno `PORT`.
+5. Ejecutar la aplicación:
 
-3. La API queda disponible en `http://localhost:8080`.
+   ```bash
+   ./mvnw spring-boot:run        # Linux/macOS
+   .\mvnw.cmd spring-boot:run    # Windows (PowerShell)
+   ```
 
-Para compilar o ejecutar las pruebas:
+   La API queda disponible en `http://localhost:8080` (el puerto se puede cambiar con la variable `PORT`).
 
-```powershell
-.\mvnw.cmd compile
-.\mvnw.cmd test
+Comandos útiles:
+
+```bash
+./mvnw compile   # Compilar
+./mvnw test      # Ejecutar tests (el test de contexto puede requerir la base de datos)
+./mvnw package   # Generar el JAR en target/
 ```
 
-El proyecto no incluye una especificación OpenAPI/Swagger; los endpoints documentados aquí se derivan de los controladores y la configuración de seguridad actuales.
+### Con Docker
 
-## Configuración
+El `Dockerfile` construye la imagen en dos etapas (Maven + Temurin 21, ejecución con JRE 21 Alpine):
 
-La configuración predeterminada de Spring se encuentra en `src/main/resources/application.properties` y usa MySQL local. Los valores se pueden sobrescribir mediante variables de entorno, sin modificar ni subir credenciales al repositorio. Hibernate detecta el dialecto desde la base de datos.
-
-### Usar PostgreSQL de Aiven
-
-Configura estas variables en el entorno donde se ejecuta la aplicación. La URL JDBC de PostgreSQL requiere TLS:
-
-```text
-SPRING_DATASOURCE_URL=jdbc:postgresql://pg-1b0a8d4a-rafatorretta-61b4.h.aivencloud.com:26102/defaultdb?sslmode=require
-SPRING_DATASOURCE_DRIVER_CLASS_NAME=org.postgresql.Driver
-SPRING_DATASOURCE_USERNAME=avnadmin
-SPRING_DATASOURCE_PASSWORD=<contraseña del servicio Aiven>
-SPRING_JPA_HIBERNATE_DDL_AUTO=update
-SPRING_JPA_SHOW_SQL=true
+```bash
+docker build -t techmarket-backend .
+docker run -p 8080:8080 \
+  -e SPRING_DATASOURCE_URL="jdbc:mysql://host.docker.internal:3306/inventarios_db" \
+  -e SPRING_DATASOURCE_USERNAME=root \
+  -e SPRING_DATASOURCE_PASSWORD="<tu-contraseña-local>" \
+  techmarket-backend
 ```
 
-Configúralas en Render, en **Environment** del servicio backend. Reemplaza la URL MySQL anterior si quedó configurada. `SPRING_DATASOURCE_PASSWORD` es un secreto: no lo incluyas en este archivo, en `.env.example`, ni en un commit. GitHub Secrets solo está disponible para workflows de GitHub Actions; la aplicación desplegada necesita además que Render reciba las variables.
+## Variables de entorno
 
-El archivo `.env.example` es una plantilla para copiar como `.env` cuando se use Docker Compose; Spring Boot no carga automáticamente `.env`. Las credenciales y claves de servicios externos deben mantenerse fuera del repositorio. Variables adicionales disponibles:
+La configuración por defecto está en `src/main/resources/application.properties` (MySQL local) y se sobrescribe con variables de entorno. Ningún secreto debe commitearse al repositorio.
 
 | Variable | Uso |
 | --- | --- |
-| `MAIL_USER` / `MAIL_PASSWORD` | Credenciales SMTP referenciadas por la configuración |
+| `MYSQL_ROOT_PASSWORD` | Contraseña root del MySQL de Docker Compose (solo en `.env` local) |
+| `PORT` | Puerto HTTP de la aplicación (por defecto, 8080) |
+| `SPRING_DATASOURCE_URL` | URL JDBC de la base de datos (MySQL o PostgreSQL) |
+| `SPRING_DATASOURCE_DRIVER_CLASS_NAME` | Driver JDBC (`com.mysql.cj.jdbc.Driver` u `org.postgresql.Driver`) |
+| `SPRING_DATASOURCE_USERNAME` / `SPRING_DATASOURCE_PASSWORD` | Credenciales de la base de datos |
+| `SPRING_JPA_HIBERNATE_DDL_AUTO` | Estrategia de esquema de Hibernate (p. ej. `update`) |
+| `SPRING_JPA_SHOW_SQL` | Mostrar SQL en el log (`true`/`false`) |
+| `MAIL_HOST` / `MAIL_PORT` / `MAIL_USER` / `MAIL_PASSWORD` | Servidor y credenciales SMTP |
+| `SENDGRID_API_KEY` | Clave de SendGrid para el correo transaccional |
 | `STRIPE_API_KEY` | Clave secreta de Stripe |
 | `STRIPE_WEBHOOK_SECRET` | Secreto de firma del webhook de Stripe |
-| `APP_FRONTEND_URL` | URL base del frontend para el retorno del Checkout |
-| `SENDGRID_API_KEY` | Clave opcional de SendGrid |
-| `GOOGLE_AI_API_KEY` | Clave opcional de Google Gemini |
-| `PORT` | Puerto HTTP de la aplicación |
+| `APP_FRONTEND_URL` / `APP_URL_BASE` | URL base del frontend para retornos de pago y enlaces de correo |
+| `GOOGLE_AI_API_KEY` | Clave de Google Gemini para el chatbot |
 
-`spring.jpa.hibernate.ddl-auto` está configurado para actualizar el esquema automáticamente. En producción, define una estrategia de migraciones y evita depender de cambios automáticos del esquema.
+Para usar PostgreSQL (por ejemplo, en el despliegue) basta con apuntar `SPRING_DATASOURCE_URL` a una URL `jdbc:postgresql://…` (con `sslmode=require` si el proveedor lo exige) y fijar el driver correspondiente; ambos drivers están incluidos en el proyecto.
 
-## Estructura del código
-
-```text
-src/main/java/com/galvan/inventarios/
-├── config/          # JWT, correo y otros componentes de configuración
-├── controlador/     # Endpoints REST
-├── dto/             # Objetos de transferencia de datos
-├── estrategia/      # Estrategias para chatbot y funcionalidades relacionadas
-├── modelo/          # Entidades JPA
-├── repositorio/     # Acceso a datos con Spring Data JPA
-├── router/          # Selección de estrategia para el chatbot
-├── servicio/        # Lógica de negocio e integraciones
-└── SecurityConfig.java
-```
+> Nota: `ddl-auto` actualiza el esquema automáticamente. En producción conviene adoptar una estrategia de migraciones versionadas.
 
 ## Autenticación y permisos
 
-Las rutas protegidas usan JWT. Inicia sesión en `POST /auth/login` y envía el token recibido en las solicitudes posteriores:
+Las rutas protegidas requieren un JWT obtenido en `POST /auth/login`, enviado como:
 
 ```http
 Authorization: Bearer <token>
 ```
 
-El backend es stateless: no mantiene una sesión HTTP para el usuario. Las rutas públicas incluyen registro, inicio de sesión, recuperación/confirmación de cuenta, catálogo público, búsqueda/ofertas de productos y chatbot. El perfil, historial, carrito, wishlist y pedidos requieren autenticación. Las operaciones de administración de productos y las rutas `/api/admin/**` están configuradas para requerir la autoridad `ADMIN`.
+- **Públicas**: registro, login, confirmación de cuenta, recuperación de contraseña, catálogo público (`/api/public/**`), búsqueda y ofertas de productos, chatbot, compra como invitado y webhook de Stripe (protegido por firma).
+- **Autenticadas**: perfil, carrito, wishlist, pedidos e historial.
+- **Administrador** (autoridad `ADMIN`): crear/actualizar/eliminar productos y `/api/admin/**`.
 
-El CORS de Spring Security permite los orígenes configurados en `SecurityConfig`; actualízalos para los dominios del frontend al desplegar.
-
-## API REST
-
-Todas las rutas usan JSON, salvo los parámetros de consulta y las redirecciones documentadas por sus controladores.
+## Endpoints principales
 
 ### Cuenta y perfil
 
 | Método | Ruta | Acceso | Descripción |
 | --- | --- | --- | --- |
-| `POST` | `/auth/registrar` | Público | Registrar una cuenta |
-| `POST` | `/auth/login` | Público | Iniciar sesión y obtener un JWT |
-| `GET` | `/auth/confirmar?token=...` | Público | Confirmar una cuenta |
+| `POST` | `/auth/registrar` | Público | Registrar una cuenta (envía correo de confirmación) |
+| `POST` | `/auth/login` | Público | Iniciar sesión y obtener el JWT |
+| `GET` | `/auth/confirmar?token=…` | Público | Confirmar la cuenta |
 | `POST` | `/auth/olvide-password` | Público | Solicitar recuperación de contraseña |
-| `POST` | `/auth/reset-password` | Público | Establecer contraseña usando el token de recuperación |
-| `GET` | `/auth/perfil` | Autenticado | Obtener el perfil del usuario actual |
-| `PUT` | `/auth/perfil` | Autenticado | Actualizar datos del perfil |
+| `POST` | `/auth/reset-password` | Público | Restablecer la contraseña con el token |
+| `GET` | `/auth/perfil` | Autenticado | Obtener el perfil actual |
+| `PUT` | `/auth/perfil` | Autenticado | Actualizar el perfil |
 
 ### Catálogo y productos
 
 | Método | Ruta | Acceso | Descripción |
 | --- | --- | --- | --- |
 | `GET` | `/api/public/productos` | Público | Listar productos disponibles |
-| `GET` | `/api/public/productos/categoria/{categoria}` | Público | Listar productos disponibles por categoría |
-| `GET` | `/api/public/productos/{id}` | Público | Consultar un producto |
-| `GET` | `/api/public/productos/ofertas` | Público | Listar productos en oferta |
+| `GET` | `/api/public/productos/categoria/{categoria}` | Público | Productos por categoría |
+| `GET` | `/api/public/productos/{id}` | Público | Detalle de un producto |
+| `GET` | `/api/public/productos/ofertas` | Público | Productos en oferta |
 | `GET` | `/api/productos` | Público | Listar productos |
-| `GET` | `/api/productos/{id}` | Público en `SecurityConfig`; sujeto a validación adicional del controlador | Consultar un producto |
+| `GET` | `/api/productos/{id}` | Público | Detalle de un producto |
 | `GET` | `/api/productos/search?q={texto}` | Público | Buscar por nombre |
-| `GET` | `/api/productos/ofertas` | Público | Listar productos en oferta |
+| `GET` | `/api/productos/ofertas` | Público | Productos en oferta |
 | `POST` | `/api/productos` | ADMIN | Crear un producto |
 | `PUT` | `/api/productos/{id}` | ADMIN | Actualizar un producto |
 | `DELETE` | `/api/productos/{id}` | ADMIN | Eliminar un producto |
-| `PATCH` | `/api/{id}/toggle-oferta` | Requiere autenticación | Actualizar el estado/precio de oferta |
+| `PATCH` | `/api/{id}/toggle-oferta` | Autenticado | Activar/desactivar la oferta de un producto |
 
 ### Carrito y lista de deseos
 
 | Método | Ruta | Acceso | Descripción |
 | --- | --- | --- | --- |
 | `GET` | `/api/carrito` | Autenticado | Consultar el carrito propio |
-| `POST` | `/api/carrito/agregar` | Autenticado | Añadir un producto y cantidad |
+| `POST` | `/api/carrito/agregar` | Autenticado | Agregar un producto |
 | `PUT` | `/api/carrito/actualizar/{productoId}` | Autenticado | Cambiar la cantidad |
 | `DELETE` | `/api/carrito/eliminar/{productoId}` | Autenticado | Eliminar un producto |
 | `DELETE` | `/api/carrito/vaciar` | Autenticado | Vaciar el carrito |
 | `GET` | `/api/wishlist` | Autenticado | Consultar la lista de deseos |
-| `POST` | `/api/wishlist` | Autenticado | Añadir un producto |
+| `POST` | `/api/wishlist` | Autenticado | Agregar un producto |
 | `DELETE` | `/api/wishlist/{id}` | Autenticado | Eliminar una entrada |
 
 ### Pedidos y pagos
@@ -157,53 +207,42 @@ Todas las rutas usan JSON, salvo los parámetros de consulta y las redirecciones
 | Método | Ruta | Acceso | Descripción |
 | --- | --- | --- | --- |
 | `POST` | `/api/pedidos/crear` | Autenticado | Crear un pedido |
-| `POST` | `/api/pedidos/crear-invitado` | Público | Crear pedido y sesión de Stripe Checkout para una compra como invitado |
-| `GET` | `/api/pedidos/mis-pedidos` | Autenticado | Consultar los pedidos propios |
-| `GET` | `/api/pedidos/{pedidoId}` | Autenticado | Consultar el detalle de un pedido |
+| `POST` | `/api/pedidos/crear-invitado` | Público | Crear pedido como invitado y sesión de Stripe Checkout |
+| `GET` | `/api/pedidos/mis-pedidos` | Autenticado | Pedidos del usuario actual |
+| `GET` | `/api/pedidos/{pedidoId}` | Autenticado | Detalle de un pedido |
 | `PUT` | `/api/pedidos/cancelar/{pedidoId}` | Autenticado | Cancelar un pedido |
-| `POST` | `/api/pedidos/{pedidoId}/pagar-stripe` | Autenticado | Crear una sesión de Stripe Checkout; redirigir el frontend a `redirectUrl` |
-| `POST` | `/api/pedidos/stripe/webhook` | Público, firma Stripe requerida | Confirmar el pago y actualizar el pedido |
-| `GET` | `/api/pedidos/admin/todos` | Autenticado | Listar pedidos |
+| `POST` | `/api/pedidos/{pedidoId}/pagar-stripe` | Autenticado | Crear sesión de Stripe Checkout (devuelve `redirectUrl`) |
+| `POST` | `/api/pedidos/stripe/webhook` | Público (firma Stripe) | Confirmar el pago y actualizar el pedido |
+| `GET` | `/api/pedidos/admin/todos` | Autenticado | Listar todos los pedidos |
 | `PUT` | `/api/pedidos/admin/estado/{pedidoId}` | Autenticado | Cambiar el estado de un pedido |
 | `GET` | `/api/pedidos/admin/estado/{estado}` | Autenticado | Filtrar pedidos por estado |
 
-La configuración de seguridad protege `/api/pedidos/**` con autenticación, excepto el webhook de Stripe, cuya firma se valida con `STRIPE_WEBHOOK_SECRET`. En Stripe configura el endpoint `/api/pedidos/stripe/webhook` para los eventos `checkout.session.completed` y `checkout.session.async_payment_succeeded`. Las rutas con `/admin/` se presentan como operaciones administrativas en el controlador, pero `SecurityConfig` no les asigna una regla `ADMIN` específica actualmente.
+La compra como invitado recibe `nombre`, `email`, `telefono`, `direccionEnvio` e `items` (cada uno con `productoId` y `cantidad`) y devuelve la `redirectUrl` de Stripe Checkout. En Stripe debe configurarse el webhook `/api/pedidos/stripe/webhook` para los eventos `checkout.session.completed` y `checkout.session.async_payment_succeeded`.
 
-El endpoint público de compra como invitado recibe `nombre`, `email`, `telefono`, `direccionEnvio` y `items` (cada artículo con `productoId` y `cantidad`). El servidor obtiene los precios y valida la disponibilidad/stock; no acepta precios ni totales del cliente. Devuelve `redirectUrl` para continuar el pago en Stripe:
-
-```json
-{
-  "nombre": "Ana Pérez",
-  "email": "ana@example.com",
-  "telefono": "+34123456789",
-  "direccionEnvio": "Calle Mayor 10, Madrid",
-  "items": [
-    { "productoId": 1, "cantidad": 2 }
-  ]
-}
-```
-
-### Historial, recomendaciones y dashboard
+### Historial, recomendaciones, dashboard y chatbot
 
 | Método | Ruta | Acceso | Descripción |
 | --- | --- | --- | --- |
-| `POST` | `/api/historial/visita/{productoId}` | Autenticado | Registrar una visita |
-| `GET` | `/api/historial/ultimos` | Autenticado | Consultar los últimos productos visitados |
-| `GET` | `/api/historial` | Autenticado | Consultar historial del usuario |
-| `GET` | `/api/historial/recomendaciones` | Autenticado | Consultar recomendaciones del historial |
-| `GET` | `/api/dashboard/recomendaciones/{usuarioId}` | Autenticado | Obtener hasta seis productos recomendados |
-| `GET` | `/api/admin/dashboard/resumen` | ADMIN | Consultar el resumen del dashboard |
+| `POST` | `/api/historial/visita/{productoId}` | Autenticado | Registrar una visita a un producto |
+| `GET` | `/api/historial/ultimos` | Autenticado | Últimos productos visitados |
+| `GET` | `/api/historial` | Autenticado | Historial de visitas |
+| `GET` | `/api/historial/recomendaciones` | Autenticado | Recomendaciones según el historial |
+| `GET` | `/api/dashboard/recomendaciones/{usuarioId}` | Autenticado | Hasta seis productos recomendados |
+| `GET` | `/api/admin/dashboard/resumen` | ADMIN | Resumen del dashboard de administración |
+| `GET` | `/api/chatbot/consulta?pregunta={texto}` | Público | Consultar al chatbot (también acepta `nombre`) |
 
-El servicio de recomendaciones puntúa productos según categorías y marcas de compras y visitas, precio similar a compras previas y penalizaciones para productos ya comprados o visitados recientemente.
+El proyecto no incluye especificación OpenAPI/Swagger; esta tabla se deriva de los controladores y de la configuración de seguridad actuales.
 
-### Chatbot
+## Enlaces
 
-| Método | Ruta | Acceso | Descripción |
-| --- | --- | --- | --- |
-| `GET` | `/api/chatbot/consulta?pregunta={texto}` | Público | Enviar una pregunta al chatbot |
+- **Frontend**: https://github.com/DarkfireLycaon/TechMarket-FrontEnd
+- **Demo** (URL referenciada en la configuración de CORS del proyecto): https://techmarket-frontend.onrender.com
+- **API desplegada** (URL configurada en el frontend): https://techmarket-backend-1.onrender.com
 
-El controlador también admite el parámetro `nombre` como alternativa a `pregunta`. La respuesta requiere que la integración elegida por el router esté configurada.
+## Autor
 
-## Pruebas
+**Rafael Torretta** — Full Stack Developer
 
-Las pruebas automatizadas están en `src/test/java`. Ejecuta `.\mvnw.cmd test`; las pruebas de contexto pueden requerir una base de datos accesible con la configuración activa.
+- Portafolio: https://torretta-portfolio.netlify.app/
+- LinkedIn: https://www.linkedin.com/in/rafael-torretta/
+- GitHub: https://github.com/DarkfireLycaon
