@@ -43,3 +43,5 @@ node_modules/
 dist/
 .gradle/
 application-dev.properties
+.env.*
+!.env.example
